@@ -19,6 +19,7 @@ const configSchema = z.object({
 	FITATU_USER_AGENT: z.string().trim().min(1).default(DEFAULT_FITATU_USER_AGENT),
 	FITATU_APP_VERSION: z.string().trim().min(1).default(DEFAULT_FITATU_APP_VERSION),
 	FITATU_API_APK_UUID: z.string().trim().min(1).default(DEFAULT_FITATU_API_APK_UUID),
+	FITATU_SESSION_FILE: z.string().trim().min(1).optional(),
 });
 
 const loggerConfigSchema = configSchema.pick({
@@ -32,6 +33,10 @@ const mobileClientProfileConfigSchema = configSchema.pick({
 	FITATU_USER_AGENT: true,
 	FITATU_APP_VERSION: true,
 	FITATU_API_APK_UUID: true,
+});
+
+const sessionStoreConfigSchema = configSchema.pick({
+	FITATU_SESSION_FILE: true,
 });
 
 export type Config = z.infer<typeof configSchema>;
@@ -60,6 +65,10 @@ export function getFitatuMobileClientProfile(environment: NodeJS.ProcessEnv = pr
 		config.FITATU_APP_VERSION,
 		config.FITATU_API_APK_UUID,
 	);
+}
+
+export function getFitatuSessionFile(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+	return parseEnvironment(sessionStoreConfigSchema, environment).FITATU_SESSION_FILE;
 }
 
 export function isProduction(): boolean {

@@ -184,6 +184,7 @@ Runtime configuration is read from environment variables and validated at startu
 | `FITATU_USER_AGENT` | No | `Dart/3.10 (dart:io)` | Fitatu mobile runtime user agent. |
 | `FITATU_APP_VERSION` | No | `4.14.4` | Fitatu mobile application version. |
 | `FITATU_API_APK_UUID` | No | `BE4B.251210.005` | Fitatu mobile build identifier. |
+| `FITATU_SESSION_FILE` | No | — | Path of a session file. When set, the access and refresh tokens are stored there with owner-only permissions and reused by later server processes until shortly before the token expires, so clients that start one process per call do not log in every time. Sensitive: the file grants access to the account. If Fitatu rejects a stored token, the server removes the file and logs in once. |
 
 Do not commit `.env`. The mobile client profile defaults match Fitatu 4.14.4 traffic captured on 2026-07-30 and can be overridden without changing code.
 

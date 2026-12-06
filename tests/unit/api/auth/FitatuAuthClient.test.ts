@@ -1,10 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FitatuAuthSession } from "../../../../src/api/auth/FitatuAuthSession.ts";
+import type { FitatuSessionStore } from "../../../../src/api/auth/FitatuSessionStore.ts";
 import type { FitatuClientError } from "../../../../src/api/fitatuApiClientBase/FitatuClientError.ts";
 import { createFetchStub, createJsonResponse } from "../../support/httpTestDouble.ts";
 
 describe("FitatuAuthClient", () => {
 	beforeEach(() => {
 		vi.resetModules();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
 	});
 
 	it("logs in once and reuses the authenticated session", async () => {
@@ -206,15 +212,100 @@ describe("FitatuAuthClient", () => {
 			attempts: [],
 		});
 	});
+
+	it("refreshes a stored session that is about to expire instead of logging in", async () => {
+		const { FitatuAuthSession } = await import("../../../../src/api/auth/FitatuAuthSession.ts");
+		const store = createSessionStore(
+			new FitatuAuthSession(createJwt({ exp: nowInSeconds() + 60 }), "user-1", "refresh-stored"),
+		);
+		const freshToken = createJwt({ user_id: "user-1", version: 2 });
+		const fetchStub = createFetchStub(createJsonResponse({ token: freshToken, refresh_token: "refresh-2" }));
+		const client = await createAuthClient(fetchStub.fetchFn, store);
+
+		const session = await client.getSession();
+
+		expect(session).toEqual({ token: freshToken, refreshToken: "refresh-2", fitatuUserId: "user-1" });
+		expect(fetchStub.calls).toHaveLength(1);
+		expect(fetchStub.calls[0]).toMatchObject({
+			input: "https://fitatu.test/api/token/refresh",
+			init: { body: '{"refresh_token":"refresh-stored"}' },
+		});
+		expect(store.saved).toEqual([session]);
+	});
+
+	it("refreshes a stored token the upstream rejects after it expired", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		const { FitatuAuthSession } = await import("../../../../src/api/auth/FitatuAuthSession.ts");
+		const store = createSessionStore(
+			new FitatuAuthSession(createJwt({ exp: nowInSeconds() + 3600 }), "user-1", "refresh-stored"),
+		);
+		const freshToken = createJwt({ user_id: "user-1", version: 2 });
+		const fetchStub = createFetchStub(createJsonResponse({ token: freshToken, refresh_token: "refresh-2" }));
+		const client = await createAuthClient(fetchStub.fetchFn, store);
+		await client.getSession();
+		vi.setSystemTime(Date.now() + 3600 * 1000);
+
+		const session = await client.refreshSession();
+
+		expect(session.token).toBe(freshToken);
+		expect(fetchStub.calls).toHaveLength(1);
+		expect(fetchStub.calls[0]?.input).toBe("https://fitatu.test/api/token/refresh");
+		expect(store.saved).toEqual([session]);
+	});
+
+	it("logs in without rereading the store when a valid stored token is rejected", async () => {
+		const { FitatuAuthSession } = await import("../../../../src/api/auth/FitatuAuthSession.ts");
+		// clear() keeps the session, as when removing the file fails.
+		const store = createSessionStore(
+			new FitatuAuthSession(createJwt({ exp: nowInSeconds() + 3600 }), "user-1", "refresh-stored"),
+		);
+		const freshToken = createJwt({ user_id: "user-1", version: 2 });
+		const fetchStub = createFetchStub(createJsonResponse({ token: freshToken, refresh_token: "refresh-2" }));
+		const client = await createAuthClient(fetchStub.fetchFn, store);
+		await client.getSession();
+
+		const session = await client.refreshSession();
+
+		expect(session.token).toBe(freshToken);
+		expect(fetchStub.calls).toHaveLength(1);
+		expect(fetchStub.calls[0]?.input).toBe("https://fitatu.test/api/login");
+		expect(store.loadCount).toBe(1);
+		expect(store.clearCount).toBe(1);
+		expect(store.saved).toEqual([session]);
+	});
 });
 
-async function createAuthClient(fetchFn: typeof fetch) {
+async function createAuthClient(fetchFn: typeof fetch, sessionStore?: FitatuSessionStore) {
 	const { FitatuAuthClient } = await import("../../../../src/api/auth/FitatuAuthClient.ts");
 	return FitatuAuthClient.getInstance({
 		baseUrl: "https://fitatu.test/api",
 		fetchFn,
 		credentialsProvider: () => ({ username: "test@example.invalid", password: "secret" }),
+		sessionStore,
 	});
+}
+
+function createSessionStore(storedSession: FitatuAuthSession) {
+	const store = {
+		saved: [] as FitatuAuthSession[],
+		loadCount: 0,
+		clearCount: 0,
+		load: () => {
+			store.loadCount += 1;
+			return storedSession;
+		},
+		save: (_username: string, session: FitatuAuthSession) => {
+			store.saved.push(session);
+		},
+		clear: () => {
+			store.clearCount += 1;
+		},
+	};
+	return store;
+}
+
+function nowInSeconds(): number {
+	return Math.floor(Date.now() / 1000);
 }
 
 function createJwt(payload: Record<string, unknown>): string {

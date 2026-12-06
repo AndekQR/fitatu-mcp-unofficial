@@ -15,7 +15,7 @@ import { FitatuRefreshResponseData } from "./FitatuRefreshResponseData.ts";
 import type { FitatuSessionStore } from "./FitatuSessionStore.ts";
 
 const REFRESH_PAYLOAD_FALLBACK_STATUS_CODES = new Set([400, 401, 404, 415, 422]);
-// A stored token must stay valid at least this long to be reused; otherwise a fresh login is cheaper than a failed call.
+// A stored token must stay valid at least this long to be reused as is; otherwise its refresh token is used first.
 const STORED_SESSION_MIN_VALIDITY_MS = 5 * 60 * 1000;
 
 export class FitatuAuthClient extends FitatuApiClientBase {
@@ -67,12 +67,11 @@ export class FitatuAuthClient extends FitatuApiClientBase {
 			return this.sessionPromise;
 		}
 
-		if (this.sessionRestoredFromStore) {
-			// The upstream rejected a token restored from the store. Do not spend refresh attempts on it:
-			// drop it and log in once. A rejection of that fresh token is final for the current call.
-			this.sessionStore?.clear();
+		if (this.sessionRestoredFromStore && this.session) {
+			const rejectedSession = this.session;
 			this.clearSession();
-			return this.getSession();
+			this.sessionPromise = this.loginAndCache(this.sessionGeneration, rejectedSession);
+			return this.sessionPromise;
 		}
 
 		const previousSession = this.session;
@@ -133,18 +132,22 @@ export class FitatuAuthClient extends FitatuApiClientBase {
 		});
 	}
 
-	private async loginAndCache(generation: number): Promise<FitatuAuthSession> {
+	private async loginAndCache(
+		generation: number,
+		rejectedStoredSession?: FitatuAuthSession,
+	): Promise<FitatuAuthSession> {
 		try {
-			const storedSession = this.restoreStoredSession();
-			const session = storedSession ?? (await this.login());
+			const acquired = rejectedStoredSession
+				? await this.replaceRejectedStoredSession(rejectedStoredSession)
+				: await this.acquireSession();
 			if (generation === this.sessionGeneration) {
-				this.session = session;
-				this.sessionRestoredFromStore = storedSession !== undefined;
-				if (!storedSession) {
-					this.storeSession(session);
+				this.session = acquired.session;
+				this.sessionRestoredFromStore = acquired.fromStore;
+				if (!acquired.fromStore) {
+					this.storeSession(acquired.session);
 				}
 			}
-			return session;
+			return acquired.session;
 		} finally {
 			if (generation === this.sessionGeneration) {
 				this.sessionPromise = undefined;
@@ -152,28 +155,56 @@ export class FitatuAuthClient extends FitatuApiClientBase {
 		}
 	}
 
-	private restoreStoredSession(): FitatuAuthSession | undefined {
+	private async acquireSession(): Promise<AcquiredSession> {
+		const storedSession = this.loadStoredSession();
+		if (storedSession) {
+			if (!expiresSoon(storedSession.token)) {
+				return { session: storedSession, fromStore: true };
+			}
+
+			const refreshedSession = await this.tryRefresh(storedSession);
+			if (refreshedSession) {
+				return { session: refreshedSession, fromStore: false };
+			}
+			this.sessionStore?.clear();
+		}
+
+		return { session: await this.login(), fromStore: false };
+	}
+
+	private async replaceRejectedStoredSession(rejectedSession: FitatuAuthSession): Promise<AcquiredSession> {
+		// The store is not read again: if clearing it failed, it would hand back the rejected token.
+		const refreshedSession = expiresSoon(rejectedSession.token)
+			? await this.tryRefresh(rejectedSession)
+			: undefined;
+		if (refreshedSession) {
+			return { session: refreshedSession, fromStore: false };
+		}
+
+		this.sessionStore?.clear();
+		return { session: await this.login(), fromStore: false };
+	}
+
+	private loadStoredSession(): FitatuAuthSession | undefined {
 		if (!this.sessionStore) {
 			return undefined;
 		}
 
 		const username = StringUtils.firstNonEmptyString(this.credentialsProvider().username);
-		if (!username) {
+		return username ? this.sessionStore.load(username) : undefined;
+	}
+
+	private async tryRefresh(session: FitatuAuthSession): Promise<FitatuAuthSession | undefined> {
+		const refreshToken = StringUtils.firstNonEmptyString(session.refreshToken);
+		if (!refreshToken) {
 			return undefined;
 		}
 
-		const storedSession = this.sessionStore.load(username);
-		if (!storedSession) {
+		try {
+			return await this.refreshWithFallback(session, refreshToken);
+		} catch {
 			return undefined;
 		}
-
-		const expiresAtMs = readJwtExpiryMs(storedSession.token);
-		if (expiresAtMs !== undefined && expiresAtMs - Date.now() < STORED_SESSION_MIN_VALIDITY_MS) {
-			this.sessionStore.clear();
-			return undefined;
-		}
-
-		return storedSession;
 	}
 
 	private storeSession(session: FitatuAuthSession): void {
@@ -209,6 +240,16 @@ export class FitatuAuthClient extends FitatuApiClientBase {
 			isRefreshPayloadFallbackError,
 		);
 	}
+}
+
+interface AcquiredSession {
+	readonly session: FitatuAuthSession;
+	readonly fromStore: boolean;
+}
+
+function expiresSoon(token: string): boolean {
+	const expiresAtMs = readJwtExpiryMs(token);
+	return expiresAtMs !== undefined && expiresAtMs - Date.now() < STORED_SESSION_MIN_VALIDITY_MS;
 }
 
 function defaultCredentialsProvider(): FitatuCredentials {

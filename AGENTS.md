@@ -22,7 +22,6 @@ If existing code conflicts with an architectural rule, do not copy or expand the
 - Keep MCP tools, application services, Fitatu HTTP clients, domain mapping, and error presentation in their owning layers.
 - Validate external input and upstream data at the appropriate boundary.
 - Keep secrets and personal data out of source code, logs, errors, fixtures, and committed output.
-- Do not add new tests unless the user explicitly requests them. Modify existing tests when needed to keep them consistent with a change.
 - Confirm that a script exists in `package.json` before running it.
 
 ## Detailed instructions
@@ -38,4 +37,4 @@ Read the other documents before working in their area. These documents are instr
 | [MCP contracts](./docs/agent/mcp-contracts.md) | Changing tools, schemas, descriptions, service models, API mappings, or accepted identifiers. |
 | [Fitatu HTTP integration](./docs/agent/fitatu-http.md) | Working on API clients, request handling, or service orchestration. |
 | [Configuration](./docs/agent/configuration.md) | Adding or changing runtime configuration. |
-| [Testing](./docs/agent/testing.md) | Changing or running tests, or assessing coverage. |
+| [Testing](./docs/agent/testing.md) | Adding or changing functionality, changing or running tests, or assessing coverage. |

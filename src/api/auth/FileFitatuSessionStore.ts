@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
@@ -53,7 +53,8 @@ export class FileFitatuSessionStore implements FitatuSessionStore {
 	}
 
 	public save(username: string, session: FitatuAuthSession): void {
-		const temporaryPath = `${this.filePath}.${process.pid}.tmp`;
+		// A random name keeps concurrent writers apart: in containers every server process tends to run as PID 1.
+		const temporaryPath = `${this.filePath}.${randomUUID()}.tmp`;
 		try {
 			mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
 			writeFileSync(
@@ -66,7 +67,7 @@ export class FileFitatuSessionStore implements FitatuSessionStore {
 					fitatuUserId: session.fitatuUserId,
 					savedAt: new Date().toISOString(),
 				}),
-				{ mode: 0o600 },
+				{ mode: 0o600, flag: "wx" },
 			);
 			renameSync(temporaryPath, this.filePath);
 		} catch (error) {

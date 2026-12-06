@@ -6,11 +6,7 @@ Every MCP tool must have:
 - a concise and accurate description;
 - typed input and output schemas, preferably using Zod;
 - predictable behavior;
-- safe error handling;
-- tests for success and failure paths.
-
-If required coverage is missing but the user did not authorize new tests, do not add it silently. Report the gap and request that test creation be included in
-the scope.
+- safe error handling.
 
 Tool handlers should validate input, delegate application behavior to services, and serialize a clear MCP-compatible result. They must not perform direct
 Fitatu HTTP calls or expose raw upstream responses unless the upstream shape is intentionally part of the public contract and is safe to return.

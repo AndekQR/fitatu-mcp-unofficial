@@ -320,7 +320,7 @@ Before implementing an architectural change:
 3. Keep dependencies directed from tools to services to API clients.
 4. Validate external data before constructing production models.
 5. Update affected MCP input and output schemas together with contract changes.
-6. Modify existing tests when required to keep them consistent; follow `AGENTS.md` before adding tests.
+6. Add or update tests as described in [testing](./docs/agent/testing.md).
 7. Update this document when the change alters a layer responsibility, dependency direction, canonical modeling rule, or architectural directory.
 
 ## 9. Review checklist

@@ -3,7 +3,7 @@
 	"name": "io.github.AndekQR/fitatu-mcp-unofficial",
 	"title": "Fitatu MCP Unofficial",
 	"description": "Unofficial MCP server for the Polish Fitatu app. Search foods and manage meals, recipes, and logs.",
-	"version": "3.0.1",
+	"version": "4.0.0",
 	"repository": {
 		"url": "https://github.com/AndekQR/fitatu-mcp-unofficial",
 		"source": "github"
@@ -11,9 +11,9 @@
 	"packages": [
 		{
 			"registryType": "mcpb",
-			"identifier": "https://github.com/AndekQR/fitatu-mcp-unofficial/releases/download/v3.0.1/fitatu-mcp-unofficial-3.0.1.mcpb",
-			"version": "3.0.1",
-			"fileSha256": "1ab7231097ad97b2e25984f86b9d8d06b62d4cbdaefe070288d253d77000930c",
+			"identifier": "https://github.com/AndekQR/fitatu-mcp-unofficial/releases/download/v4.0.0/fitatu-mcp-unofficial-4.0.0.mcpb",
+			"version": "4.0.0",
+			"fileSha256": "cabfe4d876d4e9a25d014e2414d67390f4ed981eb3327c8c06d2ead69c347a6a",
 			"transport": {
 				"type": "stdio"
 			},

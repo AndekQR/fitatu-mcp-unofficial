@@ -13,11 +13,21 @@ interface McpHttpLogger {
 interface ActiveSession {
 	readonly server: McpServer;
 	readonly transport: StreamableHTTPServerTransport;
+	lastUsedAt: number;
+	openRequests: number;
 }
+
+// Clients that disconnect without DELETE would otherwise keep their server instance forever.
+const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+const DEFAULT_SWEEP_INTERVAL_MS = 60 * 1000;
+const DEFAULT_MAX_SESSIONS = 50;
 
 export interface McpHttpServerOptions {
 	readonly createServer: () => McpServer;
 	readonly logger?: McpHttpLogger;
+	readonly sessionIdleTimeoutMs?: number;
+	readonly sweepIntervalMs?: number;
+	readonly maxSessions?: number;
 }
 
 const silentLogger: McpHttpLogger = {
@@ -32,10 +42,20 @@ export class McpHttpServer {
 	private readonly createServer: () => McpServer;
 	private readonly logger: McpHttpLogger;
 	private readonly sessions = new Map<string, ActiveSession>();
+	private readonly sessionIdleTimeoutMs: number;
+	private readonly maxSessions: number;
+	private readonly sweepTimer: NodeJS.Timeout;
 
 	public constructor(options: McpHttpServerOptions) {
 		this.createServer = options.createServer;
 		this.logger = options.logger ?? silentLogger;
+		this.sessionIdleTimeoutMs = options.sessionIdleTimeoutMs ?? DEFAULT_SESSION_IDLE_TIMEOUT_MS;
+		this.maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
+		this.sweepTimer = setInterval(
+			() => this.closeIdleSessions(),
+			options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS,
+		);
+		this.sweepTimer.unref();
 		this.app.use(express.json());
 		this.app.post("/mcp", (request, response) => this.handlePost(request, response));
 		this.app.get("/mcp", (request, response) => this.handleExistingSession(request, response));
@@ -47,10 +67,44 @@ export class McpHttpServer {
 	}
 
 	public async closeSessions(): Promise<void> {
+		clearInterval(this.sweepTimer);
 		const sessions = [...this.sessions.values()];
 		await Promise.allSettled(sessions.map(({ server }) => server.close()));
 		this.sessions.clear();
 		this.logger.info({ sessionCount: sessions.length }, "MCP sessions closed");
+	}
+
+	private closeIdleSessions(): void {
+		const deadline = Date.now() - this.sessionIdleTimeoutMs;
+		for (const [sessionId, session] of this.sessions) {
+			if (session.openRequests === 0 && session.lastUsedAt <= deadline) {
+				this.evictSession(sessionId, session, "idle");
+			}
+		}
+	}
+
+	private enforceSessionLimit(): void {
+		while (this.sessions.size > this.maxSessions) {
+			const [sessionId, session] = [...this.sessions].reduce((oldest, entry) =>
+				entry[1].lastUsedAt < oldest[1].lastUsedAt ? entry : oldest,
+			);
+			this.evictSession(sessionId, session, "limit");
+		}
+	}
+
+	private evictSession(sessionId: string, session: ActiveSession, reason: string): void {
+		this.sessions.delete(sessionId);
+		this.logger.info({ sessionId, reason }, "MCP session expired");
+		void session.server.close().catch(() => undefined);
+	}
+
+	private trackRequest(session: ActiveSession, response: Response): void {
+		session.openRequests += 1;
+		session.lastUsedAt = Date.now();
+		response.once("close", () => {
+			session.openRequests -= 1;
+			session.lastUsedAt = Date.now();
+		});
 	}
 
 	private async handlePost(request: Request, response: Response): Promise<void> {
@@ -76,10 +130,12 @@ export class McpHttpServer {
 			onsessioninitialized: (sessionId) => {
 				this.sessions.set(sessionId, activeSession);
 				this.logger.info({ sessionId }, "MCP session initialized");
+				this.enforceSessionLimit();
 			},
 		});
 		const server = this.createServer();
-		activeSession = { server, transport };
+		activeSession = { server, transport, lastUsedAt: Date.now(), openRequests: 0 };
+		this.trackRequest(activeSession, response);
 
 		transport.onclose = () => {
 			const sessionId = transport.sessionId;
@@ -112,6 +168,7 @@ export class McpHttpServer {
 			return;
 		}
 
+		this.trackRequest(session, response);
 		try {
 			await session.transport.handleRequest(request, response, request.body);
 		} catch (error) {
